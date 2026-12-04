@@ -140,6 +140,9 @@ resource "aws_ecs_service" "worker" {
   enable_execute_command = true
   propagate_tags         = "SERVICE"
 
+  deployment_minimum_healthy_percent = var.deployment_minimum_healthy_percent
+  deployment_maximum_percent         = var.deployment_maximum_percent
+
   dynamic "capacity_provider_strategy" {
     for_each = var.capacity_providers
     content {

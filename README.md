@@ -82,6 +82,21 @@ privileged containers, and a privileged sidecar can reach the instance it runs
 on. The defaults are empty, so a worker without them keeps a single container
 and no volumes.
 
+### Deployments
+
+By default a deployment starts the new tasks before it stops the old ones
+(`deployment_minimum_healthy_percent = 100`, `deployment_maximum_percent =
+200`). A task that needs a whole instance cannot start beside the old one, so
+have the deployment stop the old tasks first:
+
+```hcl
+deployment_minimum_healthy_percent = 0
+deployment_maximum_percent         = 100
+```
+
+The worker then stops while its replacement starts, so give it work it can
+pick up again, such as queue messages that return when it stops.
+
 ## Useful Docs
 
 * [Code of Conduct](./CODE_OF_CONDUCT.md)
@@ -137,6 +152,8 @@ No modules.
 | <a name="input_capacity_providers"></a> [capacity\_providers](#input\_capacity\_providers) | List of capacity providers to use for distributing tasks. Should primarily be used when utilizing ec2 backed ecs. | <pre>set(object({<br/>    capacity_provider = string<br/>    base              = number<br/>    weight            = number<br/>  }))</pre> | `[]` | no |
 | <a name="input_container_dependencies"></a> [container\_dependencies](#input\_container\_dependencies) | The sidecars the main container waits for before it starts, and for what: START, COMPLETE, SUCCESS, or HEALTHY. HEALTHY needs the sidecar to have a health\_check. | <pre>list(object({<br/>    container_name = string<br/>    condition      = string<br/>  }))</pre> | `[]` | no |
 | <a name="input_cpu"></a> [cpu](#input\_cpu) | The cpu value to give to the ecs task. | `number` | `256` | no |
+| <a name="input_deployment_maximum_percent"></a> [deployment\_maximum\_percent](#input\_deployment\_maximum\_percent) | The most tasks, as a percent of desired\_count, that may run during a deployment. ECS's default, 200, runs the new tasks beside the old ones. | `number` | `200` | no |
+| <a name="input_deployment_minimum_healthy_percent"></a> [deployment\_minimum\_healthy\_percent](#input\_deployment\_minimum\_healthy\_percent) | The share of desired\_count, as a percent, that must keep running during a deployment. ECS's default, 100, starts new tasks before stopping old ones. Set 0, with deployment\_maximum\_percent at 100, to stop the old tasks first, as a task that needs a whole instance must. | `number` | `100` | no |
 | <a name="input_desired_count"></a> [desired\_count](#input\_desired\_count) | Desired count of tasks to run. This is ignored after the first apply. | `number` | `0` | no |
 | <a name="input_ecs_cluster_arn"></a> [ecs\_cluster\_arn](#input\_ecs\_cluster\_arn) | The ARN of the ecs cluster to deploy the service on. | `string` | n/a | yes |
 | <a name="input_ecs_cluster_name"></a> [ecs\_cluster\_name](#input\_ecs\_cluster\_name) | The name of the ecs cluster to deploy the service on. | `string` | n/a | yes |

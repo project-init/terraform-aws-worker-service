@@ -75,6 +75,30 @@ variable "force_new_deployment" {
   description = "Whether to force a new deployment when updating the ecs service."
 }
 
+variable "deployment_minimum_healthy_percent" {
+  type        = number
+  default     = 100
+  nullable    = false
+  description = "The share of desired_count, as a percent, that must keep running during a deployment. ECS's default, 100, starts new tasks before stopping old ones. Set 0, with deployment_maximum_percent at 100, to stop the old tasks first, as a task that needs a whole instance must."
+
+  validation {
+    condition     = floor(var.deployment_minimum_healthy_percent) == var.deployment_minimum_healthy_percent && var.deployment_minimum_healthy_percent >= 0 && var.deployment_minimum_healthy_percent <= 100
+    error_message = "deployment_minimum_healthy_percent must be a whole number from 0 to 100."
+  }
+}
+
+variable "deployment_maximum_percent" {
+  type        = number
+  default     = 200
+  nullable    = false
+  description = "The most tasks, as a percent of desired_count, that may run during a deployment. ECS's default, 200, runs the new tasks beside the old ones."
+
+  validation {
+    condition     = floor(var.deployment_maximum_percent) == var.deployment_maximum_percent && var.deployment_maximum_percent >= 100
+    error_message = "deployment_maximum_percent must be a whole number of at least 100."
+  }
+}
+
 ########################################################################################################################
 ### ECS Task
 ########################################################################################################################
