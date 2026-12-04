@@ -75,6 +75,30 @@ variable "force_new_deployment" {
   description = "Whether to force a new deployment when updating the ecs service."
 }
 
+variable "deployment_minimum_healthy_percent" {
+  type        = number
+  default     = 100
+  nullable    = false
+  description = "The share of desired_count, as a percent, that must keep running during a deployment. ECS's default, 100, starts new tasks before stopping old ones. Set 0, with deployment_maximum_percent at 100, to stop the old tasks first, as a task that needs a whole instance must."
+
+  validation {
+    condition     = floor(var.deployment_minimum_healthy_percent) == var.deployment_minimum_healthy_percent && var.deployment_minimum_healthy_percent >= 0 && var.deployment_minimum_healthy_percent <= 100
+    error_message = "deployment_minimum_healthy_percent must be a whole number from 0 to 100."
+  }
+}
+
+variable "deployment_maximum_percent" {
+  type        = number
+  default     = 200
+  nullable    = false
+  description = "The most tasks, as a percent of desired_count, that may run during a deployment. ECS's default, 200, runs the new tasks beside the old ones. At 100 or less, the service turns off Availability Zone rebalancing, which ECS allows only with room for an extra task."
+
+  validation {
+    condition     = floor(var.deployment_maximum_percent) == var.deployment_maximum_percent && var.deployment_maximum_percent >= 100
+    error_message = "deployment_maximum_percent must be a whole number of at least 100."
+  }
+}
+
 ########################################################################################################################
 ### ECS Task
 ########################################################################################################################
@@ -159,6 +183,116 @@ variable "health_check" {
       false
     )
     error_message = "health_check.start_period must be a whole number of seconds from 0 to 300."
+  }
+}
+
+variable "volumes" {
+  type = list(object({
+    name      = string
+    host_path = optional(string)
+  }))
+  default     = []
+  nullable    = false
+  description = "Task volumes the containers mount by name through mount_points. Without a host_path, a volume lives on the instance's disk (or the task's storage on Fargate) and is removed with the task."
+}
+
+variable "mount_points" {
+  type = list(object({
+    source_volume  = string
+    container_path = string
+    read_only      = optional(bool, false)
+  }))
+  default     = []
+  nullable    = false
+  description = "The volumes the main container mounts, each a name from volumes and the path to mount it at."
+
+  validation {
+    condition     = alltrue([for mount in var.mount_points : contains([for volume in var.volumes : volume.name], mount.source_volume)])
+    error_message = "Each mount_points source_volume must name a volume in volumes."
+  }
+}
+
+variable "sidecars" {
+  type = list(object({
+    name        = string
+    image       = string
+    command     = optional(list(string))
+    environment = optional(list(object({ name = string, value = string })), [])
+    essential   = optional(bool, true)
+    privileged  = optional(bool, false)
+    mount_points = optional(list(object({
+      source_volume  = string
+      container_path = string
+      read_only      = optional(bool, false)
+    })), [])
+    health_check = optional(object({
+      command      = list(string)
+      interval     = optional(number, 30)
+      timeout      = optional(number, 5)
+      retries      = optional(number, 3)
+      start_period = optional(number)
+    }))
+  }))
+  default     = []
+  nullable    = false
+  description = "Containers that run beside the main one in the same task, sharing its network (localhost) and its volumes. Each logs to the worker's log group. An essential sidecar that stops stops the task. Sidecars have no cpu or memory of their own: the main container reserves the task's, and they share it."
+
+  validation {
+    condition     = length(distinct([for sidecar in var.sidecars : sidecar.name])) == length(var.sidecars) && !contains([for sidecar in var.sidecars : sidecar.name], "main")
+    error_message = "Each sidecar needs its own name, and none may be named main, the worker's container."
+  }
+
+  validation {
+    condition     = var.use_ec2 || !anytrue([for sidecar in var.sidecars : sidecar.privileged])
+    error_message = "A privileged sidecar needs use_ec2 = true: Fargate runs no privileged containers."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for sidecar in var.sidecars : [
+        for mount in sidecar.mount_points : contains([for volume in var.volumes : volume.name], mount.source_volume)
+      ]
+    ]))
+    error_message = "Each sidecar mount_points source_volume must name a volume in volumes."
+  }
+
+  validation {
+    condition = alltrue([
+      for sidecar in var.sidecars : sidecar.health_check == null || try(
+        contains(["CMD", "CMD-SHELL"], sidecar.health_check.command[0]) && length(sidecar.health_check.command) > 1,
+        false
+      )
+    ])
+    error_message = "A sidecar's health_check.command must start with CMD or CMD-SHELL and name the command to run."
+  }
+}
+
+variable "container_dependencies" {
+  type = list(object({
+    container_name = string
+    condition      = string
+  }))
+  default     = []
+  nullable    = false
+  description = "The sidecars the main container waits for before it starts, and for what: START, COMPLETE, SUCCESS, or HEALTHY. HEALTHY needs the sidecar to have a health_check."
+
+  validation {
+    condition     = alltrue([for dependency in var.container_dependencies : contains(["START", "COMPLETE", "SUCCESS", "HEALTHY"], dependency.condition)])
+    error_message = "Each container_dependencies condition must be START, COMPLETE, SUCCESS, or HEALTHY."
+  }
+
+  validation {
+    condition     = alltrue([for dependency in var.container_dependencies : contains([for sidecar in var.sidecars : sidecar.name], dependency.container_name)])
+    error_message = "Each container_dependencies container_name must name a sidecar."
+  }
+
+  validation {
+    condition = alltrue([
+      for dependency in var.container_dependencies : dependency.condition != "HEALTHY" || anytrue([
+        for sidecar in var.sidecars : sidecar.name == dependency.container_name && sidecar.health_check != null
+      ])
+    ])
+    error_message = "A HEALTHY dependency needs its sidecar to have a health_check."
   }
 }
 

@@ -39,7 +39,60 @@ locals {
         var.health_check.start_period == null ? {} : { startPeriod = var.health_check.start_period },
       )
     },
+    // Each key is sent only when set, so a worker without volumes or sidecars keeps the same definition.
+    length(var.mount_points) == 0 ? {} : {
+      mountPoints = [for mount in var.mount_points : {
+        sourceVolume  = mount.source_volume
+        containerPath = mount.container_path
+        readOnly      = mount.read_only
+      }]
+    },
+    length(var.container_dependencies) == 0 ? {} : {
+      dependsOn = [for dependency in var.container_dependencies : {
+        containerName = dependency.container_name
+        condition     = dependency.condition
+      }]
+    },
   )
+
+  sidecar_containers = [
+    for sidecar in var.sidecars : merge(
+      {
+        name        = sidecar.name
+        image       = sidecar.image
+        environment = sidecar.environment
+        essential   = sidecar.essential
+        logConfiguration = {
+          logDriver = "awslogs"
+          options = {
+            awslogs-group         = aws_cloudwatch_log_group.log-group.id
+            awslogs-region        = data.aws_region.current.region
+            awslogs-stream-prefix = "${var.service_name}-${var.environment}"
+          }
+        }
+      },
+      sidecar.privileged ? { privileged = true } : {},
+      sidecar.command == null ? {} : { command = sidecar.command },
+      length(sidecar.mount_points) == 0 ? {} : {
+        mountPoints = [for mount in sidecar.mount_points : {
+          sourceVolume  = mount.source_volume
+          containerPath = mount.container_path
+          readOnly      = mount.read_only
+        }]
+      },
+      sidecar.health_check == null ? {} : {
+        healthCheck = merge(
+          {
+            command  = sidecar.health_check.command
+            interval = sidecar.health_check.interval
+            timeout  = sidecar.health_check.timeout
+            retries  = sidecar.health_check.retries
+          },
+          sidecar.health_check.start_period == null ? {} : { startPeriod = sidecar.health_check.start_period },
+        )
+      },
+    )
+  ]
 }
 
 resource "aws_ecs_task_definition" "worker" {
@@ -50,7 +103,16 @@ resource "aws_ecs_task_definition" "worker" {
     cpu_architecture        = "ARM64"
   }
 
-  container_definitions = jsonencode([local.main_container])
+  container_definitions = jsonencode(concat([local.main_container], local.sidecar_containers))
+
+  // A volume without a host_path is a Docker volume on the instance, or task storage on Fargate, removed with the task.
+  dynamic "volume" {
+    for_each = var.volumes
+    content {
+      name      = volume.value.name
+      host_path = volume.value.host_path
+    }
+  }
 
   requires_compatibilities = [var.use_ec2 ? "EC2" : "FARGATE"]
   network_mode             = "awsvpc"
@@ -77,6 +139,12 @@ resource "aws_ecs_service" "worker" {
   launch_type            = length(var.capacity_providers) > 0 ? null : var.use_ec2 ? "EC2" : "FARGATE"
   enable_execute_command = true
   propagate_tags         = "SERVICE"
+
+  deployment_minimum_healthy_percent = var.deployment_minimum_healthy_percent
+  deployment_maximum_percent         = var.deployment_maximum_percent
+  // Rebalancing across Availability Zones starts a task before stopping one, which ECS refuses when no more tasks may
+  // run than desired_count. Otherwise the service keeps its setting.
+  availability_zone_rebalancing = var.deployment_maximum_percent <= 100 ? "DISABLED" : null
 
   dynamic "capacity_provider_strategy" {
     for_each = var.capacity_providers

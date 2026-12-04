@@ -50,6 +50,55 @@ The service has no deployment circuit breaker, so ECS keeps replacing new tasks
 that fail the check. A deploy that waits for the service to stabilize times out
 rather than finishing.
 
+### Sidecars and volumes
+
+Pass `sidecars` to run more containers in the worker's task, such as a log
+router, a metrics collector, or a proxy. They share the task's network, so the
+main container reaches them on `localhost`, and they log to the worker's log
+group. Declare task `volumes` and mount them by name with `mount_points` on the
+main container and on each sidecar. Pass `container_dependencies` to have the
+main container wait for a sidecar, for example until its health check passes.
+
+```hcl
+volumes      = [{ name = "shared" }]
+mount_points = [{ source_volume = "shared", container_path = "/shared" }]
+
+sidecars = [{
+  name         = "collector"
+  image        = "example/collector:v1.0.0"
+  command      = ["--config=/etc/collector.yaml"]
+  mount_points = [{ source_volume = "shared", container_path = "/shared" }]
+  health_check = { command = ["CMD", "/collector", "healthcheck"] }
+}]
+
+container_dependencies = [{ container_name = "collector", condition = "HEALTHY" }]
+```
+
+A sidecar is essential by default, so the task stops when it does. It has no
+CPU or memory of its own: the main container reserves the task's, and the
+sidecars share it. Set `privileged = true` for a sidecar that needs it, such as
+a Docker-in-Docker daemon; that needs `use_ec2 = true`, since Fargate runs no
+privileged containers, and a privileged sidecar can reach the instance it runs
+on. The defaults are empty, so a worker without them keeps a single container
+and no volumes.
+
+### Deployments
+
+By default a deployment starts the new tasks before it stops the old ones
+(`deployment_minimum_healthy_percent = 100`, `deployment_maximum_percent =
+200`). A task that needs a whole instance cannot start beside the old one, so
+have the deployment stop the old tasks first:
+
+```hcl
+deployment_minimum_healthy_percent = 0
+deployment_maximum_percent         = 100
+```
+
+The worker then stops while its replacement starts, so give it work it can
+pick up again, such as queue messages that return when it stops. At a maximum
+of 100 percent the module also turns off Availability Zone rebalancing, which
+ECS allows only with room for an extra task.
+
 ## Useful Docs
 
 * [Code of Conduct](./CODE_OF_CONDUCT.md)
@@ -103,7 +152,10 @@ No modules.
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_capacity_providers"></a> [capacity\_providers](#input\_capacity\_providers) | List of capacity providers to use for distributing tasks. Should primarily be used when utilizing ec2 backed ecs. | <pre>set(object({<br/>    capacity_provider = string<br/>    base              = number<br/>    weight            = number<br/>  }))</pre> | `[]` | no |
+| <a name="input_container_dependencies"></a> [container\_dependencies](#input\_container\_dependencies) | The sidecars the main container waits for before it starts, and for what: START, COMPLETE, SUCCESS, or HEALTHY. HEALTHY needs the sidecar to have a health\_check. | <pre>list(object({<br/>    container_name = string<br/>    condition      = string<br/>  }))</pre> | `[]` | no |
 | <a name="input_cpu"></a> [cpu](#input\_cpu) | The cpu value to give to the ecs task. | `number` | `256` | no |
+| <a name="input_deployment_maximum_percent"></a> [deployment\_maximum\_percent](#input\_deployment\_maximum\_percent) | The most tasks, as a percent of desired\_count, that may run during a deployment. ECS's default, 200, runs the new tasks beside the old ones. At 100 or less, the service turns off Availability Zone rebalancing, which ECS allows only with room for an extra task. | `number` | `200` | no |
+| <a name="input_deployment_minimum_healthy_percent"></a> [deployment\_minimum\_healthy\_percent](#input\_deployment\_minimum\_healthy\_percent) | The share of desired\_count, as a percent, that must keep running during a deployment. ECS's default, 100, starts new tasks before stopping old ones. Set 0, with deployment\_maximum\_percent at 100, to stop the old tasks first, as a task that needs a whole instance must. | `number` | `100` | no |
 | <a name="input_desired_count"></a> [desired\_count](#input\_desired\_count) | Desired count of tasks to run. This is ignored after the first apply. | `number` | `0` | no |
 | <a name="input_ecs_cluster_arn"></a> [ecs\_cluster\_arn](#input\_ecs\_cluster\_arn) | The ARN of the ecs cluster to deploy the service on. | `string` | n/a | yes |
 | <a name="input_ecs_cluster_name"></a> [ecs\_cluster\_name](#input\_ecs\_cluster\_name) | The name of the ecs cluster to deploy the service on. | `string` | n/a | yes |
@@ -116,12 +168,15 @@ No modules.
 | <a name="input_max_capacity"></a> [max\_capacity](#input\_max\_capacity) | The maximum amount of the tasks to run. | `number` | `0` | no |
 | <a name="input_memory"></a> [memory](#input\_memory) | The memory value to give to the ecs task. | `number` | `512` | no |
 | <a name="input_min_capacity"></a> [min\_capacity](#input\_min\_capacity) | The minimum amount of the tasks to run. | `number` | `0` | no |
+| <a name="input_mount_points"></a> [mount\_points](#input\_mount\_points) | The volumes the main container mounts, each a name from volumes and the path to mount it at. | <pre>list(object({<br/>    source_volume  = string<br/>    container_path = string<br/>    read_only      = optional(bool, false)<br/>  }))</pre> | `[]` | no |
 | <a name="input_ordered_placement_strategies"></a> [ordered\_placement\_strategies](#input\_ordered\_placement\_strategies) | List of ordered placement strategies to use for distributing tasks. Should primarily be used when utilizing ec2 backed ecs. | <pre>set(object({<br/>    type  = string<br/>    field = string<br/>  }))</pre> | `[]` | no |
 | <a name="input_secrets"></a> [secrets](#input\_secrets) | The secrets to use for the service. | <pre>list(object({<br/>    name      = string<br/>    valueFrom = string<br/>  }))</pre> | `[]` | no |
 | <a name="input_security_groups"></a> [security\_groups](#input\_security\_groups) | IDs of the extra security groups you want the task to have access to. | `list(string)` | n/a | yes |
 | <a name="input_service_name"></a> [service\_name](#input\_service\_name) | The name of the service. | `string` | n/a | yes |
+| <a name="input_sidecars"></a> [sidecars](#input\_sidecars) | Containers that run beside the main one in the same task, sharing its network (localhost) and its volumes. Each logs to the worker's log group. An essential sidecar that stops stops the task. Sidecars have no cpu or memory of their own: the main container reserves the task's, and they share it. | <pre>list(object({<br/>    name        = string<br/>    image       = string<br/>    command     = optional(list(string))<br/>    environment = optional(list(object({ name = string, value = string })), [])<br/>    essential   = optional(bool, true)<br/>    privileged  = optional(bool, false)<br/>    mount_points = optional(list(object({<br/>      source_volume  = string<br/>      container_path = string<br/>      read_only      = optional(bool, false)<br/>    })), [])<br/>    health_check = optional(object({<br/>      command      = list(string)<br/>      interval     = optional(number, 30)<br/>      timeout      = optional(number, 5)<br/>      retries      = optional(number, 3)<br/>      start_period = optional(number)<br/>    }))<br/>  }))</pre> | `[]` | no |
 | <a name="input_subnets"></a> [subnets](#input\_subnets) | The subnets to deploy the service in to. | `set(string)` | n/a | yes |
 | <a name="input_use_ec2"></a> [use\_ec2](#input\_use\_ec2) | Whether to deploy the service on an ec2 backed service or fargate. | `bool` | `false` | no |
+| <a name="input_volumes"></a> [volumes](#input\_volumes) | Task volumes the containers mount by name through mount\_points. Without a host\_path, a volume lives on the instance's disk (or the task's storage on Fargate) and is removed with the task. | <pre>list(object({<br/>    name      = string<br/>    host_path = optional(string)<br/>  }))</pre> | `[]` | no |
 | <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | The VPC ID being deployed to. | `string` | n/a | yes |
 | <a name="input_worker_name"></a> [worker\_name](#input\_worker\_name) | The name of the worker. | `string` | n/a | yes |
 
