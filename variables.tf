@@ -91,7 +91,7 @@ variable "deployment_maximum_percent" {
   type        = number
   default     = 200
   nullable    = false
-  description = "The most tasks, as a percent of desired_count, that may run during a deployment. ECS's default, 200, runs the new tasks beside the old ones."
+  description = "The most tasks, as a percent of desired_count, that may run during a deployment. ECS's default, 200, runs the new tasks beside the old ones. At 100 or less, the service turns off Availability Zone rebalancing, which ECS allows only with room for an extra task."
 
   validation {
     condition     = floor(var.deployment_maximum_percent) == var.deployment_maximum_percent && var.deployment_maximum_percent >= 100

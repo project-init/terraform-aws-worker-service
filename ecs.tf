@@ -142,6 +142,9 @@ resource "aws_ecs_service" "worker" {
 
   deployment_minimum_healthy_percent = var.deployment_minimum_healthy_percent
   deployment_maximum_percent         = var.deployment_maximum_percent
+  // Rebalancing across Availability Zones starts a task before stopping one, which ECS refuses when no more tasks may
+  // run than desired_count. Otherwise the service keeps its setting.
+  availability_zone_rebalancing = var.deployment_maximum_percent <= 100 ? "DISABLED" : null
 
   dynamic "capacity_provider_strategy" {
     for_each = var.capacity_providers

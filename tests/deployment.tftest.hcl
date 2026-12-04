@@ -80,6 +80,11 @@ run "deploys_by_stopping_the_old_tasks_first" {
     condition     = aws_ecs_service.worker.deployment_minimum_healthy_percent == 0 && aws_ecs_service.worker.deployment_maximum_percent == 100
     error_message = "The service must carry the deployment percents it was given."
   }
+
+  assert {
+    condition     = aws_ecs_service.worker.availability_zone_rebalancing == "DISABLED"
+    error_message = "A maximum of 100 percent must turn off Availability Zone rebalancing, which ECS requires."
+  }
 }
 
 run "rejects_a_minimum_healthy_percent_above_100" {
