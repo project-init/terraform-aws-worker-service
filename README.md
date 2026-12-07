@@ -99,6 +99,70 @@ pick up again, such as queue messages that return when it stops. At a maximum
 of 100 percent the module also turns off Availability Zone rebalancing, which
 ECS allows only with room for an extra task.
 
+### Scaling on an SQS queue
+
+By default the service scales between `min_capacity` and `max_capacity` on
+CPU and memory, at 80 percent. A worker that consumes an SQS queue can scale on
+the queue instead, down to zero tasks while it is idle:
+
+```hcl
+min_capacity  = 0
+max_capacity  = 1
+desired_count = 0
+
+sqs_scaling = {
+  queue_name = "example-jobs-staging"
+}
+```
+
+A service that keeps one task and adds more on a sustained backlog sets a
+threshold instead:
+
+```hcl
+min_capacity  = 1
+max_capacity  = 5
+desired_count = 1
+
+sqs_scaling = {
+  queue_name          = "example-jobs-staging"
+  scale_out_threshold = 50 # visible messages
+  scale_out_minutes   = 5  # that the backlog must hold
+  scale_out_step      = 2  # tasks added per step
+}
+```
+
+The module then drops the CPU and memory policies and adds alarms on the queue:
+
+- **Scale-out:** once the queue holds at least `scale_out_threshold` visible
+  messages (default 1) for `scale_out_minutes` (default 1), the service adds
+  `scale_out_step` tasks (default 1), up to `max_capacity`. While the backlog
+  stays, it adds more each `cooldown`.
+- **Wake:** with `min_capacity = 0` and a threshold above 1, a smaller backlog
+  would never start the first task, so a separate alarm starts one task for any
+  visible message while the service runs none. It reads the service's
+  `AWS/ECS` `CPUUtilization`, which ECS publishes only while tasks run.
+- **Scale-in:** once the queue holds no message, visible, in flight, or
+  delayed, for `idle_minutes` (default 15), the service scales in to
+  `min_capacity`. A worker that is handling a message keeps it in flight, so
+  the service scales in only when every task is idle.
+
+After each step a policy waits `cooldown` seconds (default 300) before the
+next. Set it above the time a task takes to start and take its first message,
+on EC2 including its instance, or the service adds tasks the backlog does not
+need yet.
+
+Scale-in goes straight to `min_capacity`, not one task at a time. ECS picks
+which task to stop without knowing which is handling a message, so only a
+fully idle queue guarantees no task is stopped mid-job. A service that needs
+gradual scale-in has its worker set ECS task scale-in protection while it
+handles a message; this module does not do that.
+
+SQS stops publishing metrics for a queue idle for six hours, and they can take
+up to 15 minutes to resume once a message arrives, so the first message after a
+quiet night may wait that long for a task. A sender that needs a task sooner
+can raise the service's desired count itself; the alarms then scale it in once
+the queue is idle again.
+
 ## Useful Docs
 
 * [Code of Conduct](./CODE_OF_CONDUCT.md)
@@ -128,8 +192,14 @@ No modules.
 | ---- | ---- |
 | [aws_appautoscaling_policy.ecs_policy_cpu](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/appautoscaling_policy) | resource |
 | [aws_appautoscaling_policy.ecs_policy_memory](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/appautoscaling_policy) | resource |
+| [aws_appautoscaling_policy.sqs_scale_in](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/appautoscaling_policy) | resource |
+| [aws_appautoscaling_policy.sqs_scale_out](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/appautoscaling_policy) | resource |
+| [aws_appautoscaling_policy.sqs_wake](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/appautoscaling_policy) | resource |
 | [aws_appautoscaling_target.service](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/appautoscaling_target) | resource |
 | [aws_cloudwatch_log_group.log-group](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
+| [aws_cloudwatch_metric_alarm.sqs_scale_in](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
+| [aws_cloudwatch_metric_alarm.sqs_scale_out](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
+| [aws_cloudwatch_metric_alarm.sqs_wake](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_ecs_service.worker](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_service) | resource |
 | [aws_ecs_task_definition.worker](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_task_definition) | resource |
 | [aws_iam_policy.ecs_exec_policy](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_policy) | resource |
@@ -174,6 +244,7 @@ No modules.
 | <a name="input_security_groups"></a> [security\_groups](#input\_security\_groups) | IDs of the extra security groups you want the task to have access to. | `list(string)` | n/a | yes |
 | <a name="input_service_name"></a> [service\_name](#input\_service\_name) | The name of the service. | `string` | n/a | yes |
 | <a name="input_sidecars"></a> [sidecars](#input\_sidecars) | Containers that run beside the main one in the same task, sharing its network (localhost) and its volumes. Each logs to the worker's log group. An essential sidecar that stops stops the task. Sidecars have no cpu or memory of their own: the main container reserves the task's, and they share it. | <pre>list(object({<br/>    name        = string<br/>    image       = string<br/>    command     = optional(list(string))<br/>    environment = optional(list(object({ name = string, value = string })), [])<br/>    essential   = optional(bool, true)<br/>    privileged  = optional(bool, false)<br/>    mount_points = optional(list(object({<br/>      source_volume  = string<br/>      container_path = string<br/>      read_only      = optional(bool, false)<br/>    })), [])<br/>    health_check = optional(object({<br/>      command      = list(string)<br/>      interval     = optional(number, 30)<br/>      timeout      = optional(number, 5)<br/>      retries      = optional(number, 3)<br/>      start_period = optional(number)<br/>    }))<br/>  }))</pre> | `[]` | no |
+| <a name="input_sqs_scaling"></a> [sqs\_scaling](#input\_sqs\_scaling) | Scale the service on the SQS queue it consumes instead of on CPU and memory. Once the queue holds at least scale\_out\_threshold visible messages for scale\_out\_minutes, the service adds scale\_out\_step tasks, up to max\_capacity, and keeps adding them each cooldown while the backlog stays. Once the queue holds no message, visible, in flight, or delayed, for idle\_minutes, the service scales in to min\_capacity. cooldown is the seconds each scaling step waits before the next. Leave it null to keep CPU and memory target tracking. | <pre>object({<br/>    queue_name          = string<br/>    scale_out_threshold = optional(number, 1)<br/>    scale_out_minutes   = optional(number, 1)<br/>    scale_out_step      = optional(number, 1)<br/>    idle_minutes        = optional(number, 15)<br/>    cooldown            = optional(number, 300)<br/>  })</pre> | `null` | no |
 | <a name="input_subnets"></a> [subnets](#input\_subnets) | The subnets to deploy the service in to. | `set(string)` | n/a | yes |
 | <a name="input_use_ec2"></a> [use\_ec2](#input\_use\_ec2) | Whether to deploy the service on an ec2 backed service or fargate. | `bool` | `false` | no |
 | <a name="input_volumes"></a> [volumes](#input\_volumes) | Task volumes the containers mount by name through mount\_points. Without a host\_path, a volume lives on the instance's disk (or the task's storage on Fargate) and is removed with the task. | <pre>list(object({<br/>    name      = string<br/>    host_path = optional(string)<br/>  }))</pre> | `[]` | no |

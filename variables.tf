@@ -320,6 +320,50 @@ variable "min_capacity" {
   description = "The minimum amount of the tasks to run."
 }
 
+variable "sqs_scaling" {
+  type = object({
+    queue_name          = string
+    scale_out_threshold = optional(number, 1)
+    scale_out_minutes   = optional(number, 1)
+    scale_out_step      = optional(number, 1)
+    idle_minutes        = optional(number, 15)
+    cooldown            = optional(number, 300)
+  })
+  default     = null
+  description = "Scale the service on the SQS queue it consumes instead of on CPU and memory. Once the queue holds at least scale_out_threshold visible messages for scale_out_minutes, the service adds scale_out_step tasks, up to max_capacity, and keeps adding them each cooldown while the backlog stays. Once the queue holds no message, visible, in flight, or delayed, for idle_minutes, the service scales in to min_capacity. cooldown is the seconds each scaling step waits before the next. Leave it null to keep CPU and memory target tracking."
+
+  validation {
+    condition     = var.sqs_scaling == null || try(trimspace(var.sqs_scaling.queue_name) != "", false)
+    error_message = "sqs_scaling.queue_name must name the queue the worker consumes."
+  }
+
+  validation {
+    condition     = var.sqs_scaling == null || try(floor(var.sqs_scaling.scale_out_threshold) == var.sqs_scaling.scale_out_threshold && var.sqs_scaling.scale_out_threshold >= 1, false)
+    error_message = "sqs_scaling.scale_out_threshold must be a whole number of messages, at least 1."
+  }
+
+  validation {
+    condition     = var.sqs_scaling == null || try(floor(var.sqs_scaling.scale_out_step) == var.sqs_scaling.scale_out_step && var.sqs_scaling.scale_out_step >= 1, false)
+    error_message = "sqs_scaling.scale_out_step must be a whole number of tasks, at least 1."
+  }
+
+  // CloudWatch evaluates an alarm over at most one day of one-minute periods.
+  validation {
+    condition     = var.sqs_scaling == null || try(floor(var.sqs_scaling.scale_out_minutes) == var.sqs_scaling.scale_out_minutes && var.sqs_scaling.scale_out_minutes >= 1 && var.sqs_scaling.scale_out_minutes <= 1440, false)
+    error_message = "sqs_scaling.scale_out_minutes must be a whole number of minutes from 1 to 1440."
+  }
+
+  validation {
+    condition     = var.sqs_scaling == null || try(floor(var.sqs_scaling.idle_minutes) == var.sqs_scaling.idle_minutes && var.sqs_scaling.idle_minutes >= 1 && var.sqs_scaling.idle_minutes <= 1440, false)
+    error_message = "sqs_scaling.idle_minutes must be a whole number of minutes from 1 to 1440."
+  }
+
+  validation {
+    condition     = var.sqs_scaling == null || try(floor(var.sqs_scaling.cooldown) == var.sqs_scaling.cooldown && var.sqs_scaling.cooldown >= 0, false)
+    error_message = "sqs_scaling.cooldown must be a whole number of seconds, at least 0."
+  }
+}
+
 variable "cpu" {
   type        = number
   default     = 256
