@@ -28,6 +28,11 @@ The default is `{}`, which creates no additional inline policies. Policies
 attach to the service IAM role, which this module currently uses as both the
 ECS task role and execution role.
 
+On its own, the role can pull the image, write the container's logs, and accept
+ECS Exec sessions. Grant read access to the secrets you pass in `secrets` here.
+Whoever runs `aws ecs execute-command` needs `ecs:ExecuteCommand` in their own
+policy; the role never holds it.
+
 ### Container health check
 
 Pass `health_check` to give the container a health check. ECS counts a new
@@ -258,4 +263,5 @@ No modules.
 | <a name="output_security_group_id"></a> [security\_group\_id](#output\_security\_group\_id) | The ID of the security group for the worker service |
 | <a name="output_service_iam_role_arn"></a> [service\_iam\_role\_arn](#output\_service\_iam\_role\_arn) | The ARN of the IAM role for the worker service |
 | <a name="output_service_iam_role_name"></a> [service\_iam\_role\_name](#output\_service\_iam\_role\_name) | The name of the IAM role for the worker service |
+| <a name="output_service_name"></a> [service\_name](#output\_service\_name) | The name of the worker's ECS service |
 <!-- END_TF_DOCS -->

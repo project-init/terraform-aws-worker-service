@@ -146,3 +146,17 @@ run "exec_policy_names_the_worker" {
     error_message = "The exec policy must name the worker, so workers sharing a service_name don't collide."
   }
 }
+
+run "exec_policy_grants_only_the_task_side" {
+  command = plan
+
+  assert {
+    condition = toset(flatten(data.aws_iam_policy_document.ecs_exec_policy.statement[*].actions)) == toset([
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+    ])
+    error_message = "The task role must not start, list, or end exec sessions; only callers may."
+  }
+}
