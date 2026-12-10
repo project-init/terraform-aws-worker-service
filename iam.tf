@@ -18,15 +18,12 @@ data "aws_iam_policy_document" "assume_role_policy" {
   }
 }
 
+// The channels ECS Exec opens into the task. Starting a session is the caller's permission, not the task's.
 data "aws_iam_policy_document" "ecs_exec_policy" {
   version = "2012-10-17"
   statement {
     effect = "Allow"
     actions = [
-      "ssm:StartSession",
-      "ssm:DescribeSessions",
-      "ssm:TerminateSession",
-      "ecs:ExecuteCommand",
       "ssmmessages:CreateControlChannel",
       "ssmmessages:CreateDataChannel",
       "ssmmessages:OpenControlChannel",
@@ -49,9 +46,15 @@ resource "aws_iam_policy" "ecs_exec_policy" {
   }
 }
 
+// The role is also the execution role, which pulls the image and writes the container's logs.
 resource "aws_iam_role_policy_attachment" "service_policy" {
   role       = aws_iam_role.service.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role"
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+
+  // A new policy replaces the attachment; attaching it first keeps the role able to start tasks throughout.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "ecs_exec_policy" {

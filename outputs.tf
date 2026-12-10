@@ -12,3 +12,8 @@ output "security_group_id" {
   value       = aws_security_group.service.id
   description = "The ID of the security group for the worker service"
 }
+
+output "service_name" {
+  value       = aws_ecs_service.worker.name
+  description = "The name of the worker's ECS service"
+}
